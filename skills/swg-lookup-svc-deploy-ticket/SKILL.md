@@ -64,6 +64,16 @@ harmless "no job control" stderr noise with `2>/dev/null`.
    with all links or creates nothing. Report the new ticket URL and the number
    of links.
 
+4. **Create the matching promotion ticket.** A deploy ticket always ships with a
+   fed-preprod promotion Story linked from it, so after the deploy ticket is
+   created, invoke the `swg-lookup-svc-promotion-ticket` skill with the new
+   deploy ticket's key. It reads the version back from the deploy ticket,
+   creates the Story, and adds the "relates to" link on the deploy ticket
+   pointing to it. This is part of the same workflow, not a separate ask —
+   confirm the promotion draft (summary, PDV version, fixVersion) with the user
+   at the same time as the deploy draft in step 2 so both tickets go out
+   together.
+
 ## What the ticket contains
 
 Modeled on ENG-1151426, minus the parts the user doesn't want copied:
@@ -88,6 +98,7 @@ live in `${CLAUDE_PLUGIN_ROOT}/skills/swg-lookup-svc-common/schedule.py`, shared
 with `swg-lookup-svc-update-deploy-ticket` — edit there, not in `run.py`.
 Field IDs and the remaining create-only defaults stay in `create()`.
 
-After the deploy runs (via `swg-lookup-svc-deploy`), use
-`swg-lookup-svc-update-deploy-ticket` to reschedule, re-version, or comment on
-this ticket.
+Creating this ticket also creates its fed-preprod promotion Story via
+`swg-lookup-svc-promotion-ticket` (step 4). After the deploy runs (via
+`swg-lookup-svc-deploy`), use `swg-lookup-svc-update-deploy-ticket` to
+reschedule, re-version, or comment on this ticket.
