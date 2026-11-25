@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 
 REPO = "netSkope/swg-lookup-svc"
+PDV_REPO = "netSkope/swg-lookup-svc-pdv"
 STG01_KUBECONFIG_NAME = "stork-stg01-mp-iad0-nc4"
 STG01_KUBECONFIG = os.path.expanduser(f"~/.nsk/{STG01_KUBECONFIG_NAME}.yaml")
 NAMESPACE = "swg-lookup-mp"
@@ -54,6 +55,13 @@ def latest_tag():
     r = sh(["gh", "release", "view", "-R", REPO, "--json", "tagName", "--jq", ".tagName"])
     if r.returncode != 0:
         sys.exit(f"gh release view failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def latest_pdv_tag():
+    r = sh(["gh", "release", "view", "-R", PDV_REPO, "--json", "tagName", "--jq", ".tagName"])
+    if r.returncode != 0:
+        sys.exit(f"gh release view failed for {PDV_REPO}: {r.stderr.strip()}")
     return r.stdout.strip()
 
 
@@ -226,6 +234,7 @@ def description(version, owners, deploy_day):
          "content": rows},
         heading("Deployment Info", 2),
         heading("Version", 3), bullets([version]),
+        heading("PDV Version", 3), bullets([latest_pdv_tag()]),
         heading("Deploy Jenkins Jobs", 3), bullets(["Will leverage easy deployment"]),
         heading("Monitoring", 3), para(link(MONITORING_URL)),
         heading("Maintenance window", 3), para({"type": "inlineCard", "attrs": {"url": MAINTENANCE_URL}}),

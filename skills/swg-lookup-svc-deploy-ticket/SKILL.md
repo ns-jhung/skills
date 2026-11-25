@@ -74,6 +74,7 @@ Modeled on ENG-1151426, minus the parts the user doesn't want copied:
   fill it in, above an "N/A" bullet they replace), an Events table (rows and
   date offsets from `EVENTS`, with a trailing Status column left blank for
   humans to fill in as each event completes), Deployment Info (Version,
+  PDV Version (latest `netSkope/swg-lookup-svc-pdv` release tag),
   Jenkins jobs, Monitoring dashboard, Maintenance window page), and a
   trailing `cc @…` line (`CC_LIST`).
 - **Fields:** Component URL Security (URLSec), Assignee = the caller, and the
