@@ -82,7 +82,7 @@ def collect(deploy_ticket):
     for l in f.get("issuelinks", []):
         for side in ("outwardIssue", "inwardIssue"):
             other = l.get(side)
-            if other and "promote" in other["fields"]["summary"].lower():
+            if other and other["fields"]["summary"].lower().startswith("[swg-lookup-svc] promote "):
                 existing = other["key"]
     print(json.dumps({"deploy_ticket": deploy_ticket, "version": version,
                       "pdv_version": pdv, "existing_promotion_link": existing}, indent=2))
