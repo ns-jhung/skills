@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect release info for swg-lookup-svc and create its ENG Deployment ticket.
 
-  run.py collect                         -> JSON: latest tag, stg01 version, PRs, tickets
+  run.py collect                         -> JSON: latest tag, baseline version, PRs, tickets
   run.py create --version V --tickets K1,K2 --date YYYY-MM-DD [--dry-run]
 """
 import argparse
@@ -17,8 +17,9 @@ import urllib.request
 
 REPO = "netSkope/swg-lookup-svc"
 PDV_REPO = "netSkope/swg-lookup-svc-pdv"
-STG01_KUBECONFIG_NAME = "stork-stg01-mp-iad0-nc4"
-STG01_KUBECONFIG = os.path.expanduser(f"~/.nsk/{STG01_KUBECONFIG_NAME}.yaml")
+BASELINE_KUBECONFIG_NAME = "c1-sv5"
+BASELINE_KUBECONFIG = os.path.expanduser(f"~/.nsk/{BASELINE_KUBECONFIG_NAME}.yaml")
+BASELINE_NSK_PROFILE = "prod"
 NAMESPACE = "swg-lookup-mp"
 JIRA = "https://netskope.atlassian.net"
 TICKET_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
@@ -65,16 +66,14 @@ def latest_pdv_tag():
     return r.stdout.strip()
 
 
-def stg01_version():
-    cmd = ["kubectl", "--kubeconfig", STG01_KUBECONFIG, "-n", NAMESPACE,
-           "get", "deploy", "-l", "app=swg-lookup-svc",
-           "-o", "jsonpath={.items[0].spec.template.spec.containers[0].image}"]
-    sh(["nsk", "cluster", "kubeconfig", "-p", "npe", "-n", STG01_KUBECONFIG_NAME])
+def baseline_version():
+    cmd = ["kubectl", "--kubeconfig", BASELINE_KUBECONFIG, "-n", NAMESPACE,
+           "get", "deploy", "swg-lookup-svc",
+           "-o", "jsonpath={.spec.template.spec.containers[0].image}"]
+    sh(["nsk", "cluster", "kubeconfig", "-p", BASELINE_NSK_PROFILE, "-n", BASELINE_KUBECONFIG_NAME])
     r = sh(cmd)
     if r.returncode != 0:
-        sys.exit(f"kubectl failed on stg01: {r.stderr.strip()[-500:]}")
-    if ":" not in r.stdout:
-        sys.exit(f"no swg-lookup-svc deployment found on stg01 (got {r.stdout.strip()!r})")
+        sys.exit(f"kubectl failed on {BASELINE_KUBECONFIG_NAME}: {r.stderr.strip()[-500:]}")
     return r.stdout.rsplit(":", 1)[1]
 
 
@@ -113,14 +112,14 @@ def prs_in_range(base, head):
 
 
 def collect():
-    latest, stg01 = latest_tag(), stg01_version()
-    out = {"latest_tag": latest, "stg01_version": stg01, "prs": [], "skipped_bot_prs": 0,
+    latest, baseline = latest_tag(), baseline_version()
+    out = {"latest_tag": latest, "baseline_version": baseline, "prs": [], "skipped_bot_prs": 0,
            "tickets": [], "dropped_invalid_tickets": []}
-    if latest == stg01:
+    if latest == baseline:
         print(json.dumps(out, indent=2))
         return
     out["prs"], out["tickets"], out["dropped_invalid_tickets"], out["skipped_bot_prs"] = \
-        prs_in_range(stg01, latest)
+        prs_in_range(baseline, latest)
     print(json.dumps(out, indent=2))
 
 

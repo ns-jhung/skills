@@ -1,6 +1,6 @@
 ---
 name: swg-lookup-svc-deploy-ticket
-description: Create the ENG "Deployment" Jira ticket for a swg-lookup-svc production release (modeled on ENG-1151426). Finds the version to ship (latest swg-lookup-svc release tag), diffs it against the version currently running on NPE stg01, collects the Jira tickets from every human-authored PR in that range (skipping cicd-bot / bot PRs), then creates the ticket and links each one as "relates to". Use whenever the user wants to open, file, draft, or prepare a swg-lookup-svc deployment / release / deploy ticket, asks "what's going out in the next swg-lookup-svc release", or says things like "create the deploy ticket for lookup-svc" — even if they don't name the version.
+description: Create the ENG "Deployment" Jira ticket for a swg-lookup-svc production release (modeled on ENG-1151426). Finds the version to ship (latest swg-lookup-svc release tag), diffs it against the version currently running on the prod c1-sv5 MP, collects the Jira tickets from every human-authored PR in that range (skipping cicd-bot / bot PRs), then creates the ticket and links each one as "relates to". Use whenever the user wants to open, file, draft, or prepare a swg-lookup-svc deployment / release / deploy ticket, asks "what's going out in the next swg-lookup-svc release", or says things like "create the deploy ticket for lookup-svc" — even if they don't name the version.
 disable-model-invocation: false
 allowed-tools: Bash(bash -ic *) Read AskUserQuestion
 ---
@@ -21,17 +21,18 @@ harmless "no job control" stderr noise with `2>/dev/null`.
    ```
    It prints JSON:
    - `latest_tag` — latest swg-lookup-svc GitHub release; this is the version to deploy.
-   - `stg01_version` — the tag on the swg-lookup-svc deployment in `swg-lookup-mp`
-     on stg01 (`~/.nsk/stork-stg01-mp-iad0-nc4.yaml`, refreshed via `nsk` first).
-     stg01 tracks the last released version, so it is the baseline.
-   - `prs` — every non-bot commit in `stg01_version...latest_tag` (squash-merged
+   - `baseline_version` — the tag on the swg-lookup-svc deployment in
+     `swg-lookup-mp` on the prod c1-sv5 MP (`~/.nsk/c1-sv5.yaml`, refreshed via
+     `nsk` with the `prod` profile first). The last released version, so it is
+     the baseline.
+   - `prs` — every non-bot commit in `baseline_version...latest_tag` (squash-merged
      PRs; bot authors — GitHub `Bot` type plus logins matching `is_bot()`, e.g.
      `cicd-bot` — are counted in `skipped_bot_prs` and dropped).
    - `tickets` — unique ticket keys from those PR titles, in merge order,
      validated against Jira; keys that don't resolve land in
      `dropped_invalid_tickets` instead.
 
-   If `latest_tag == stg01_version` there is nothing new to ship — tell the user
+   If `latest_tag == baseline_version` there is nothing new to ship — tell the user
    and stop. If kubectl still fails, point the user at
    `eng-skills:setup-k8s-access`.
 
