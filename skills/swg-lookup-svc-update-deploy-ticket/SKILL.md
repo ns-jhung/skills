@@ -71,14 +71,23 @@ unrelated ticket.
      removed — if someone should no longer be there, the user edits the
      ticket by hand. The Events table is rebuilt from the existing batch1
      planned date (or `--date` when given).
-   - **Promotion Story sync (automatic on a version change):** when the
-     deploy ticket moves to a new version and it has a "relates to" link
-     to a `[swg-lookup-svc] promote swg-lookup-svc:…` Story (created by
-     swg-lookup-svc-promotion-ticket), that Story's summary and
-     description are rewritten in place to name the new version. Only the
-     service version changes — the `swg-lookup-svc-pdv:` tag in the old
-     text is kept verbatim. If the Story's summary doesn't match the
-     promote pattern, the script warns and leaves it unchanged.
+   - **Promotion Story sync (automatic whenever the Story drifts):** when
+     the deploy ticket has a "relates to" link to a `[swg-lookup-svc]
+     promote swg-lookup-svc:…` Story (created by
+     swg-lookup-svc-promotion-ticket) and that Story names a different
+     version than the deploy ticket — whether because this update just
+     changed the version or an earlier run left it stale — the Story's
+     summary and description are rewritten in place to name the deploy
+     ticket's version. Only the service version changes — the
+     `swg-lookup-svc-pdv:` tag in the old text is kept verbatim. If the
+     Story's summary doesn't match the promote pattern, the script warns
+     and leaves it unchanged.
+   - **PDV Version restore (automatic):** the rebuilt description always
+     contains the PDV Version section the creation helper writes. When an
+     older rewrite dropped it from a ticket whose version is already
+     current, the update patches just that section back in place (heading
+     + latest `swg-lookup-svc-pdv` tag, right after the Version bullet)
+     without touching the rest of the description.
    - `--date` is the prod deploy date (day of Batch 1 and 2). The script
      recalculates every region's planned start/end from `BATCH_REGIONS` in
      `swg-lookup-svc-common/schedule.py` — the same batch hours and UTC+8

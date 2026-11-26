@@ -74,6 +74,17 @@ def mentioned_users(doc):
     return out
 
 
+def has_pdv_section(doc):
+    """True when the description has the PDV Version heading the creation helper writes."""
+    def walk(node):
+        if node.get("type") == "heading" and any(
+                "pdv version" in c.get("text", "").lower()
+                for c in node.get("content", []) if c.get("type") == "text"):
+            return True
+        return any(walk(c) for c in node.get("content", []))
+    return walk(doc)
+
+
 def remove_link(key, ticket):
     links = jira("GET", f"/rest/api/3/issue/{key}?fields=issuelinks")["fields"]["issuelinks"]
     for l in links:
@@ -134,7 +145,8 @@ def sync_plan(key):
     return {"issuetype": f["issuetype"]["name"], "current": current,
             "summary": f["summary"], "latest": latest, "mentioned": mentioned_users(
                 f.get("description") or {}),
-            "deploy_day": deploy_day, "add": add, "prs": prs, "promote": promote}
+            "deploy_day": deploy_day, "add": add, "prs": prs, "promote": promote,
+            "has_pdv": has_pdv_section(f.get("description") or {})}
 
 
 def collect(key):
@@ -152,17 +164,18 @@ def update_promote_ticket(promote_key, version, dry_run):
     """Re-version the linked promote Story's summary + description.
 
     The PDV tag in the old text is kept verbatim — only the service version
-    changes. No-op when the Story already names this version.
+    changes. No-op when the Story already names this version. Returns True
+    when the Story is (or would be) changed.
     """
     f = jira("GET", f"/rest/api/3/issue/{promote_key}?fields=summary")["fields"]
     old = f["summary"]
     m = re.match(r"(\[swg-lookup-svc\] promote swg-lookup-svc:)[^\s,]+(.*)$", old)
     if not m:
         print(f"warning: {promote_key} summary does not match the promote pattern — left unchanged")
-        return
+        return False
     new = m.group(1) + version + m.group(2)
     if new == old:
-        return
+        return False
     text = new[len("[swg-lookup-svc] "):]
     body = {"fields": {"summary": new, "description": {
         "type": "doc", "version": 1, "content": [
@@ -170,9 +183,10 @@ def update_promote_ticket(promote_key, version, dry_run):
     if dry_run:
         print(json.dumps({"promote_ticket": promote_key, "old_summary": old,
                           "new_summary": new}, indent=2))
-        return
+        return True
     jira("PUT", f"/rest/api/3/issue/{promote_key}", body)
     print(f"updated promote ticket {promote_key}: {new}")
+    return True
 
 
 def update(key, date, version, add, remove, comment, dry_run):
@@ -190,6 +204,15 @@ def update(key, date, version, add, remove, comment, dry_run):
         fields.update(planned_dates(datetime.date.fromisoformat(date)))
     if version != plan["current"]:
         fields["customfield_20823"] = version
+    # The linked promote Story is healed whenever its version drifted from the
+    # deploy ticket's — not only when this update changes the version — so a
+    # Story left stale by an earlier run catches up.
+    promote_stale = False
+    if plan["promote"]:
+        m = re.search(r"\bswg-lookup-svc:(\S+?)(?:,| to )",
+                      jira("GET", f"/rest/api/3/issue/{plan['promote']}?fields=summary")
+                      ["fields"]["summary"])
+        promote_stale = bool(m) and m.group(1) != version
     if plan["summary"] != f"[swg-lookup-svc] deploy {version}":
         # Summary still names another version — rewrite summary and description
         # with the creation helpers so the Version bullet and the Dependencies
@@ -211,7 +234,23 @@ def update(key, date, version, add, remove, comment, dry_run):
                 owner_ids.add(u["accountId"])
         fields["summary"] = f"[swg-lookup-svc] deploy {version}"
         fields["description"] = _deploy_ticket.description(version, owners, deploy_day)
-    promote_key = plan["promote"] if version != plan["current"] else None
+    elif not plan["has_pdv"]:
+        # An earlier rewrite dropped the PDV Version section — patch it back
+        # right after the Version bullet, as the creation helper lays it out.
+        desc = jira("GET", f"/rest/api/3/issue/{key}?fields=description")["fields"]["description"]
+        content = desc.get("content", [])
+        for i, node in enumerate(content):
+            if node.get("type") == "heading" and any(
+                    c.get("text", "").lower() == "version"
+                    for c in node.get("content", []) if c.get("type") == "text"):
+                content[i + 2:i + 2] = [
+                    _deploy_ticket.heading("PDV Version", 3),
+                    _deploy_ticket.bullets([_deploy_ticket.latest_pdv_tag()])]
+                fields["description"] = desc
+                break
+        else:
+            print(f"warning: no Version heading in {key}'s description — PDV Version not restored")
+    promote_key = plan["promote"] if (version != plan["current"] or promote_stale) else None
     if not fields and not add and not remove and not comment and not promote_key:
         sys.exit("nothing to update")
     # Links are added via issue PUT (one issuelinks op per request) and removed
