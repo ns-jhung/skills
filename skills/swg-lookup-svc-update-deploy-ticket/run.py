@@ -23,6 +23,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -119,6 +120,9 @@ def sync_plan(key):
     related = [l.get("outwardIssue") or l.get("inwardIssue") for l in f["issuelinks"]
                if l["type"]["name"] == "Relates"]
     linked = {i["key"] for i in related if i}
+    promote = next((i["key"] for i in related
+                    if i and i["fields"]["summary"].lower().startswith("[swg-lookup-svc] promote ")),
+                   None)
     # the batch1 start stores the UTC+8 day, so its date part is the prod deploy date
     deploy_day = (f.get(BATCH1_START) or "")[:10] or None
 
@@ -130,7 +134,7 @@ def sync_plan(key):
     return {"issuetype": f["issuetype"]["name"], "current": current,
             "summary": f["summary"], "latest": latest, "mentioned": mentioned_users(
                 f.get("description") or {}),
-            "deploy_day": deploy_day, "add": add, "prs": prs}
+            "deploy_day": deploy_day, "add": add, "prs": prs, "promote": promote}
 
 
 def collect(key):
@@ -142,6 +146,33 @@ def collect(key):
         "tickets_to_add": plan["add"],
         "prs": plan["prs"],
     }, indent=2))
+
+
+def update_promote_ticket(promote_key, version, dry_run):
+    """Re-version the linked promote Story's summary + description.
+
+    The PDV tag in the old text is kept verbatim — only the service version
+    changes. No-op when the Story already names this version.
+    """
+    f = jira("GET", f"/rest/api/3/issue/{promote_key}?fields=summary")["fields"]
+    old = f["summary"]
+    m = re.match(r"(\[swg-lookup-svc\] promote swg-lookup-svc:)[^\s,]+(.*)$", old)
+    if not m:
+        print(f"warning: {promote_key} summary does not match the promote pattern — left unchanged")
+        return
+    new = m.group(1) + version + m.group(2)
+    if new == old:
+        return
+    text = new[len("[swg-lookup-svc] "):]
+    body = {"fields": {"summary": new, "description": {
+        "type": "doc", "version": 1, "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": text}]}]}}}
+    if dry_run:
+        print(json.dumps({"promote_ticket": promote_key, "old_summary": old,
+                          "new_summary": new}, indent=2))
+        return
+    jira("PUT", f"/rest/api/3/issue/{promote_key}", body)
+    print(f"updated promote ticket {promote_key}: {new}")
 
 
 def update(key, date, version, add, remove, comment, dry_run):
@@ -168,8 +199,11 @@ def update(key, date, version, add, remove, comment, dry_run):
         deploy_day = datetime.date.fromisoformat(date or plan["deploy_day"])
         me = jira("GET", "/rest/api/3/myself")["accountId"] if add else None
         cc_ids = {u["accountId"] for u in _deploy_ticket.CC_LIST}
-        owners = [u for u in plan["mentioned"]
-                  if u["accountId"] not in cc_ids and u["displayName"]]
+        # Existing Dependencies mentions are carried over verbatim — the
+        # rewrite only ever appends new owners, never drops people (an empty
+        # displayName, e.g. a deactivated user, must not lose their mention).
+        owners = [u if u["displayName"] else {**u, "displayName": "user"}
+                  for u in plan["mentioned"] if u["accountId"] not in cc_ids]
         owner_ids = {u["accountId"] for u in owners}
         for u in _deploy_ticket.ticket_owners(add, me):
             if u["accountId"] not in owner_ids and u["accountId"] not in cc_ids:
@@ -177,7 +211,8 @@ def update(key, date, version, add, remove, comment, dry_run):
                 owner_ids.add(u["accountId"])
         fields["summary"] = f"[swg-lookup-svc] deploy {version}"
         fields["description"] = _deploy_ticket.description(version, owners, deploy_day)
-    if not fields and not add and not remove and not comment:
+    promote_key = plan["promote"] if version != plan["current"] else None
+    if not fields and not add and not remove and not comment and not promote_key:
         sys.exit("nothing to update")
     # Links are added via issue PUT (one issuelinks op per request) and removed
     # via DELETE /issueLink/{id} — removeRelates needs delete-issue permission.
@@ -185,6 +220,7 @@ def update(key, date, version, add, remove, comment, dry_run):
     if dry_run:
         print(json.dumps({"fields": fields,
                           "add_links": add, "remove_links": remove,
+                          **({"promote_ticket": promote_key} if promote_key else {}),
                           **({"comment": comment} if comment else {})}, indent=2))
         return
     link_ops = [{"add": {"type": {"name": "Relates"}, "outwardIssue": {"key": t}}} for t in add]
@@ -198,6 +234,8 @@ def update(key, date, version, add, remove, comment, dry_run):
         jira("PUT", f"/rest/api/3/issue/{key}", {"update": {"issuelinks": [op]}})
     for t in remove:
         remove_link(key, t)
+    if promote_key:
+        update_promote_ticket(promote_key, version, dry_run=False)
     if comment:
         jira("POST", f"/rest/api/3/issue/{key}/comment",
              {"body": {"type": "doc", "version": 1, "content": [

@@ -65,10 +65,20 @@ unrelated ticket.
      different version):** the summary becomes `[swg-lookup-svc] deploy
      <latest tag>` and the description is rebuilt with the creation
      helpers — the Version bullet shows the new tag, and the Dependencies
-     section @mentions the owner (assignee, else reporter) of every newly
-     linked ticket not already mentioned or in the CC list. The Events
-     table is rebuilt from the existing batch1 planned date (or `--date`
-     when given).
+     section carries over every existing @mention verbatim and only
+     **adds** the owner (assignee, else reporter) of every newly linked
+     ticket not already mentioned or in the CC list. Mentions are never
+     removed — if someone should no longer be there, the user edits the
+     ticket by hand. The Events table is rebuilt from the existing batch1
+     planned date (or `--date` when given).
+   - **Promotion Story sync (automatic on a version change):** when the
+     deploy ticket moves to a new version and it has a "relates to" link
+     to a `[swg-lookup-svc] promote swg-lookup-svc:…` Story (created by
+     swg-lookup-svc-promotion-ticket), that Story's summary and
+     description are rewritten in place to name the new version. Only the
+     service version changes — the `swg-lookup-svc-pdv:` tag in the old
+     text is kept verbatim. If the Story's summary doesn't match the
+     promote pattern, the script warns and leaves it unchanged.
    - `--date` is the prod deploy date (day of Batch 1 and 2). The script
      recalculates every region's planned start/end from `BATCH_REGIONS` in
      `swg-lookup-svc-common/schedule.py` — the same batch hours and UTC+8
