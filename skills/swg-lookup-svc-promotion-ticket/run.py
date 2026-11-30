@@ -4,6 +4,9 @@
   run.py collect --deploy-ticket ENG-XXXXXX
       -> JSON: deploy_ticket, version, pdv_version, existing_promotion_link
   run.py create --deploy-ticket ENG-XXXXXX --version V --pdv-version P [--fix-version FV] [--dry-run]
+  run.py distribute --promotion-ticket ENG-YYYYYY --version V --pdv-version P [--dry-run]
+      Create the EP "Distribute ... to fedramp-prod, pbmm-prod" Tasks for both images
+      (modeled on EP-109736 / EP-109737) and link them from the promotion Story.
 """
 import argparse
 import base64
@@ -21,6 +24,10 @@ JIRA = "https://netskope.atlassian.net"
 VERSION_RE = re.compile(r"\bv?\d+\.\d+\.\d+\b")
 
 COMPONENT_ID = "28059"  # URL Security (URLSec)
+EP_COMPONENT_ID = "27945"  # govskope-distribution
+EP_PROMOTER = "712020:ef473689-cbbd-4b07-887e-5eef813fe673"  # EP Artifact Promoter
+PREPROD_HELM_JOB = ("https://cdjenkinsfedh.fed02-mp-preprod.nc1.dfw2.usnssgovcloud.net"
+                    "/job/one_button_swg-lookup-svc_helm/")
 
 
 def sh(cmd):
@@ -67,6 +74,18 @@ def pdv_from_description(description):
                 if m:
                     return m.group(0)
     return None
+
+
+def existing_ep_tickets(promotion_ticket):
+    issue = jira("GET", f"/rest/api/3/issue/{promotion_ticket}?fields=issuelinks")
+    eps = {}
+    for l in issue["fields"].get("issuelinks", []):
+        other = l.get("outwardIssue") or l.get("inwardIssue")
+        if other and other["key"].startswith("EP-"):
+            m = VERSION_RE.search(other["fields"]["summary"])
+            if m:
+                eps[m.group(0)] = other["key"]
+    return eps
 
 
 def collect(deploy_ticket):
@@ -118,6 +137,66 @@ def create(deploy_ticket, version, pdv_version, fix_version, dry_run):
     print(f"created {key}: {JIRA}/browse/{key}; {deploy_ticket} now relates to it")
 
 
+def ep_description(image, deploy_type, version, email, pdv_signoff):
+    yaml = ("---\n####### this part not required ######\nservices:\n"
+            f"  - name: {image}\n    deployment-type: {deploy_type}\n    version: {version}\n"
+            "destination:\n  - name: fedramp\n    type: prod\n  - name: pbmm\n    type: prod\n"
+            f"notification:\n  email:\n    - {email}")
+    bullets = [
+        {"type": "listItem", "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": "This version has already been deployed to Fed Preprod "
+                                     "in swg-lookup-svc fed02-mp-preprod: "},
+            {"type": "text", "text": PREPROD_HELM_JOB,
+             "marks": [{"type": "link", "attrs": {"href": PREPROD_HELM_JOB}},
+                        {"type": "underline"}]}]}]}]
+    if pdv_signoff:
+        bullets.append({"type": "listItem", "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": "PDV sign-off: Done"}]}]})
+    return {"type": "doc", "version": 1, "content": [
+        {"type": "codeBlock", "attrs": {"wrap": True},
+         "content": [{"type": "text", "text": yaml}]},
+        {"type": "paragraph"},
+        {"type": "bulletList", "content": bullets}]}
+
+
+def distribute(promotion_ticket, version, pdv_version, dry_run):
+    me = jira("GET", "/rest/api/3/myself")
+    email = me.get("emailAddress") or os.environ["ATLASSIAN_EMAIL"]
+    images = [("swg-lookup-svc", "helm", version, True),
+              ("swg-lookup-svc-pdv", "docker", pdv_version, True)]
+    existing = existing_ep_tickets(promotion_ticket)
+    plan = []
+    for image, deploy_type, ver, signoff in images:
+        fields = {
+            "project": {"key": "EP"},
+            "issuetype": {"name": "Task"},
+            "summary": f"Distribute {image}:{ver} to fedramp-prod, pbmm-prod",
+            "description": ep_description(image, deploy_type, ver, email, signoff),
+            "components": [{"id": EP_COMPONENT_ID}],
+            "assignee": {"accountId": EP_PROMOTER},
+            "customfield_10004": 1,  # Story Points, required on EP create
+        }
+        plan.append({"image": image, "fields": fields, "already_exists": existing.get(ver)})
+    if dry_run:
+        print(json.dumps({"tickets": plan,
+                          "then_link_on_promotion_ticket": {
+                              "type": {"name": "Relates"},
+                              "outwardIssue": {"key": promotion_ticket},
+                              "inwardIssue": {"key": "PLACEHOLDER EP key"}}}, indent=2))
+        return
+    for p in plan:
+        if p["already_exists"]:
+            print(f"skipped {p['image']}: {p['already_exists']} already distributes it")
+            continue
+        key = jira("POST", "/rest/api/3/issue", {"fields": p["fields"]})["key"]
+        # the promotion Story links out to the EP tickets, mirroring EP-109736/EP-109737
+        jira("POST", "/rest/api/3/issueLink",
+             {"type": {"name": "Relates"},
+              "outwardIssue": {"key": promotion_ticket},
+              "inwardIssue": {"key": key}})
+        print(f"created {key}: {JIRA}/browse/{key}; {promotion_ticket} now relates to it")
+
+
 def main():
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -129,11 +208,18 @@ def main():
     cr.add_argument("--pdv-version", required=True)
     cr.add_argument("--fix-version", default=None)
     cr.add_argument("--dry-run", action="store_true")
+    d = sub.add_parser("distribute")
+    d.add_argument("--promotion-ticket", required=True)
+    d.add_argument("--version", required=True)
+    d.add_argument("--pdv-version", required=True)
+    d.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     if a.cmd == "collect":
         collect(a.deploy_ticket)
-    else:
+    elif a.cmd == "create":
         create(a.deploy_ticket, a.version, a.pdv_version, a.fix_version, a.dry_run)
+    else:
+        distribute(a.promotion_ticket, a.version, a.pdv_version, a.dry_run)
 
 
 if __name__ == "__main__":
