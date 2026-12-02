@@ -1,6 +1,6 @@
 ---
 name: swg-lookup-svc-promotion-ticket
-description: Create the ENG "Story" promotion ticket for a swg-lookup-svc release (modeled on ENG-1409938) so its deployment ticket can link to it, and optionally the two EP "Distribute ... to fedramp-prod, pbmm-prod" Tasks (modeled on EP-109736 / EP-109737, one for swg-lookup-svc, one for swg-lookup-svc-pdv) that push the images to FedRAMP/PBMM prod. Reads the version from an existing swg-lookup-svc Deployment ticket (created by swg-lookup-svc-deploy-ticket), derives the PDV version (from the deploy ticket's "PDV Version" field, else the latest swg-lookup-svc-pdv release), then creates a Story titled "[swg-lookup-svc] promote swg-lookup-svc:<ver>, swg-lookup-svc-pdv:<pdv> to fed-preprod" and adds a "relates to" link on the deploy ticket pointing to the new Story. Use whenever the user has a swg-lookup-svc deploy ticket and wants to open, file, or prepare the matching fed-preprod promotion ticket, wants the EP distribution / fedramp promotion tickets for a swg-lookup-svc or PDV image, or says things like "create the promotion ticket for the swg-lookup-svc deploy" — even if they only give the deploy ticket key.
+description: Create the ENG "Story" promotion ticket for a swg-lookup-svc release (modeled on ENG-1409938) so its deployment ticket can link to it, then create the two EP "Distribute ... to fedramp-prod, pbmm-prod" Tasks (modeled on EP-109736 / EP-109737, one for swg-lookup-svc, one for swg-lookup-svc-pdv) that push the images to FedRAMP/PBMM prod. Reads the version from an existing swg-lookup-svc Deployment ticket (created by swg-lookup-svc-deploy-ticket), derives the PDV version (from the deploy ticket's "PDV Version" field, else the latest swg-lookup-svc-pdv release), then creates a Story titled "[swg-lookup-svc] promote swg-lookup-svc:<ver>, swg-lookup-svc-pdv:<pdv> to fed-preprod" and adds a "relates to" link on the deploy ticket pointing to the new Story. Use whenever the user has a swg-lookup-svc deploy ticket and wants to open, file, or prepare the matching fed-preprod promotion ticket, wants the EP distribution / fedramp promotion tickets for a swg-lookup-svc or PDV image, or says things like "create the promotion ticket for the swg-lookup-svc deploy" — even if they only give the deploy ticket key.
 disable-model-invocation: false
 allowed-tools: Bash(bash -ic *) Read AskUserQuestion
 ---
@@ -66,11 +66,14 @@ skill just created in this session.
    the user wants to see the exact payloads. Report the new ticket URL and
    confirm the deploy ticket now links to it.
 
-4. **Offer the EP distribution tickets.** Once the promotion Story exists, ask
-   whether to also file the two EP "Distribute" Tasks that push the images to
-   fedramp-prod and pbmm-prod (only after the promote actually ran — the EP
-   descriptions state the version is already on fed-preprod). Show the draft
-   and confirm, then:
+4. **Create the EP distribution tickets.** Once the promotion Story exists,
+   file the two EP "Distribute" Tasks that push the images to fedramp-prod and
+   pbmm-prod. When invoked as part of `swg-lookup-svc-deploy-ticket`, the
+   consolidated confirmation already covers these Tasks — don't ask again.
+   Otherwise show the EP draft and confirm before writing. The EP descriptions
+   state that the version is already on fed-preprod, so if that promotion has
+   not actually run, tell the user and stop rather than filing a false
+   confirmation. Then run:
    ```bash
    bash -ic 'python3 ${CLAUDE_PLUGIN_ROOT}/skills/swg-lookup-svc-promotion-ticket/run.py distribute --promotion-ticket ENG-YYYYYY --version <tag> --pdv-version <tag> [--dry-run]' 2>/dev/null
    ```
@@ -81,6 +84,13 @@ skill just created in this session.
    URLs. The user can also ask for these EP tickets directly on an existing
    promotion Story — collect version/pdv from the Story's summary when they
    only give its key.
+
+5. **Create the Fed deployment ticket when part of the full release flow.**
+   After both EP Tasks exist, `swg-lookup-svc-deploy-ticket` invokes
+   `swg-lookup-svc-fedramp-ticket` with the ENG Deployment key. The NGS ticket
+   uses both EP Tasks as its promotion completion confirmation and links to
+   them and the ENG Deployment ticket. The consolidated confirmation from the
+   deployment workflow covers this step; don't ask again.
 
 ## What the ticket contains
 

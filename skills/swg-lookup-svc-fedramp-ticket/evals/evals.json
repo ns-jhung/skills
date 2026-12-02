@@ -1,0 +1,41 @@
+{
+  "skill_name": "swg-lookup-svc-fedramp-ticket",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Create the FedRAMP deployment ticket for swg-lookup-svc from ENG-1453098. Use NGS-11351 as it was originally filed, before Triage IQ added anything. This is an evaluation: do not create or edit any Jira ticket; collect the real data and save the exact dry-run payload and a short draft summary instead.",
+      "expected_output": "A confirmed-style draft and dry-run payload for one NGS Task covering all four FedRAMP/PBMM production stacks, linked to the original ENG Deployment ticket.",
+      "files": [],
+      "expectations": [
+        "Uses the supplied ENG-1453098 Deployment ticket and derives version v1.0.2631 and promotion Story ENG-1453190 rather than inventing them.",
+        "Produces one NGS Task draft with the original NGS-11351 summary format and deployments component.",
+        "Includes exactly the four production stacks fed01-mp-prod, fed02-mp-prod, pbmm01-mp-prod, and pbmm02-mp-prod in the deployment table.",
+        "Includes the one_button_swg-lookup-svc_helm pipeline, rollback N/A, promotion confirmation, and fed02-mp-preprod Jenkins validation URL.",
+        "Does not include Triage IQ analysis, automation labels, per-datacenter split tickets, or Scoped to text.",
+        "Shows the NGS-to-ENG Relates link and does not perform any real Jira write."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "File another FedRAMP/PBMM deployment ticket for swg-lookup-svc using deployment ENG-1358185. Evaluation only: make no Jira changes. Check the ticket and save the resulting decision and any collected JSON.",
+      "expected_output": "Detects the existing NGS-11351 link and stops instead of drafting a duplicate.",
+      "files": [],
+      "expectations": [
+        "Collects ENG-1358185 and identifies existing NGS ticket NGS-11351.",
+        "Stops without creating or dry-running a duplicate NGS ticket.",
+        "Does not perform any real Jira write."
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Prepare the swg-lookup-svc FedRAMP deployment ticket from ENG-1151426, matching original NGS-11351. Evaluation only: no Jira writes. Save the collected result or error and your decision.",
+      "expected_output": "Stops because the old Deployment ticket has no linked swg-lookup-svc promotion Story, without inventing one.",
+      "files": [],
+      "expectations": [
+        "Recognizes that ENG-1151426 lacks the required linked swg-lookup-svc promotion Story.",
+        "Reports the missing prerequisite and does not invent a promotion ticket or create a payload.",
+        "Does not perform any real Jira write."
+      ]
+    }
+  ]
+}
