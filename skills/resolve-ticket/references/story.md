@@ -21,7 +21,7 @@ and overrides. Set everything in one `editJiraIssue`, then transition once.
 |---|---|---|
 | Resolution | `resolution` (system) | select: `Fixed` (id `1`) / `Duplicate` (id `3`) / `Won't Do` (id `10000`). Use `Fixed` for a Story that shipped. |
 | Sub-Component | `customfield_15000` | Pick the option matching the ticket's **component** — e.g. component `URL Security (URLSec)` → `URLSec-Categorization` (id `17719`). A sibling/blocking ticket on the same component is the fastest source for the right id. Fall back to `NA` (id per `common.md`) only when the component genuinely has no applicable sub-component. |
-| Fix QA Test Recommendations | `customfield_12503` | Must be real verification steps — **`NA` is not acceptable**, even though closed sibling tickets sometimes contain it. Write what QA should actually check: the observable behavior, the trigger condition, and the expected result for each item in the Story's scope. |
+| Fix QA Test Recommendations | `customfield_12503` | Required — write it per `common.md`'s brevity rule. **`NA` is not acceptable**, even though closed sibling tickets sometimes contain it. |
 
 ## Other fields on the Resolve screen
 

@@ -100,6 +100,14 @@ says whether it uses this screen, and lists what it adds, drops, or overrides.
 | Sub-Component | `customfield_15000` | multiselect, hundreds of options — see the type's reference for which option to pick. `NA` is id `21484`. |
 | Involves Feature Flags or Configurations? | `customfield_35098` | radio buttons: `Yes` (id `71610`) / `No` (id `71611`) |
 
+### Writing Fix QA Test Recommendations
+
+`customfield_12503` is an instruction to QA, not a report on the fix. Keep it to
+one to three sentences: the command or action to run, then the expected result.
+Don't enumerate the diff file by file, restate the fix, or re-list the ticket's
+acceptance criteria — QA needs the check, not the narrative. `NA` is never
+acceptable, but brevity is not licence for a placeholder.
+
 ### Transitioning to Resolved
 
 Look for **"Resolve Issue"** (commonly id `5` on this workflow, but confirm from
