@@ -1,6 +1,6 @@
 {
   "name": "jhung-skills",
-  "description": "Personal Claude Code skills for Netskope workflows (swg-lookup-svc deploys, unified search, etc.)",
+  "description": "Personal Claude Code skills for Netskope workflows (unified search, ticket resolution, etc.)",
   "author": {
     "name": "Johnny Hung"
   },
