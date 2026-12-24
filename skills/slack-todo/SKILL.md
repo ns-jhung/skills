@@ -1,6 +1,6 @@
 ---
 name: slack-todo
-description: Triage Gmail Inbox mail (excluding the External label) to find what needs the user's action and add those action items to the Slack List "Mail Action Items" (a task tracker with Completed, Assignee, and Due Date columns). Reruns skip mail already analyzed and record the analysis time. Supports a dry run that previews without adding records or recording state. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail needs a reply, or sync email action items to Slack — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "add email action items to Slack", or "add email action items to my Slack todo list".
+description: Triage Gmail Inbox mail (excluding the External label) to find what needs the user's action and add those action items to the Slack List "Mail Action Items" (a task tracker with Completed, Assignee, and Due Date columns). Reruns skip mail already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail needs a reply, or sync email action items to Slack — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "add email action items to Slack", or "add email action items to my Slack todo list".
 disable-model-invocation: false
 ---
 
@@ -117,7 +117,7 @@ Use the Slack MCP tools; no Slack token is needed.
    ```
 
    Omit `Due Date` when the action item has no due date. Keep the returned
-   record ID for each title.
+   record ID and link for each title.
 
 On a dry run, read the list and compare titles but do not call
 `slack_add_list_record`; report the titles that would be added. If a Slack tool
@@ -146,7 +146,22 @@ messages folded into one action item share the same title and record_id.
 `{"messages": []}` to update `last_run`. If adding to the Slack List failed,
 do not record, so the next run retries these messages.
 
-## 7. Reply
+## 7. DM the summary
+
+On a real run that added at least one record, DM the summary to the user with
+`slack_send_message` and `channel_id` `U0907JUPH9N`:
+
+```text
+Mail action items added (analyzed at <last_run>)
+- <title> — [mail](<mail link>) · [record](<record link>)
+List: <list Link>
+```
+
+Include one line per added record. Skip the DM on a dry run or when no record
+was added. If the DM fails, report the error in the reply; the list records
+and state are already saved.
+
+## 8. Reply
 
 Open with the analysis time from `record`, the skipped count, and the Slack
 List link:
