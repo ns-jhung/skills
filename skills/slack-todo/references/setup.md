@@ -2,7 +2,7 @@
 
 One-time piece: Gmail access through the local
 `@gongrzhe/server-gmail-autoauth-mcp` MCP server. The skill writes to the
-`Mail Action Items` Slack List through the already-connected Slack MCP server,
+`Slack Todo` Slack List through the already-connected Slack MCP server,
 so no Slack app or token is needed.
 
 ## Gmail MCP server

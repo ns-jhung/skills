@@ -1,25 +1,28 @@
 ---
 name: slack-todo
-description: Triage Gmail Inbox mail (excluding the External label) to find what needs the user's action and add those action items to the Slack List "Mail Action Items" (a task tracker with Completed, Assignee, and Due Date columns). Reruns skip mail already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail needs a reply, or sync email action items to Slack — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "add email action items to Slack", or "add email action items to my Slack todo list".
+description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, or sync email or GitHub action items to Slack — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", or "add action items to my Slack todo list".
 disable-model-invocation: false
 ---
 
-# Mail triage to Slack List
+# Mail and GitHub triage to Slack List
 
-Read recent Gmail from the Inbox, excluding the External label, decide which
-messages need the user to act, and add one record to the `Mail Action Items`
-Slack List per action item. Mailbox contents stay untouched. Messages already
-analyzed are skipped on rerun.
+Read recent Gmail from the Inbox (excluding the External label) and GitHub PRs
+awaiting the user's review or carrying new comments on the user's open PRs,
+decide which items need the user to act, and add one record to the
+`Slack Todo` Slack List per action item. Mailbox and GitHub contents
+stay untouched. Items already analyzed are skipped on rerun.
 
 ## 1. Check prerequisites
 
 - Gmail MCP tools (`search_emails`, `read_email`) must be available. If they
   are not, read `references/setup.md` and show the user the Gmail MCP steps,
   then stop — without mail access there is nothing to triage.
+- `gh` CLI must be installed and authenticated (`gh auth status`). If it is
+  not, skip the GitHub steps and say so in the reply; mail triage still runs.
 - Slack MCP tools (`slack_read_list`, `slack_create_list`,
-  `slack_add_list_record`) must be available. If they are not, still present
-  the triage result and tell the user the Slack MCP connection needs to be
-  connected with `lists:read` and `lists:write`.
+  `slack_add_list_record`, `slack_update_list_record`) must be available. If
+  they are not, still present the triage result and tell the user the Slack
+  MCP connection needs to be connected with `lists:read` and `lists:write`.
 - Triage state lives in `~/.claude/slack-todo-state.json` (override with
   `SLACK_TODO_STATE`). `triage_state.py` creates it on the first record.
 
@@ -27,7 +30,7 @@ analyzed are skipped on rerun.
 
 Scope is mail in the Inbox, excluding anything with the `External` label.
 
-Default query: `in:inbox -label:External newer_than:2d`.
+Default query: `in:inbox -label:External newer_than:7d`.
 
 Keep `in:inbox -label:External` in every query. Translate what the user asks
 for into the Gmail query: "unread" adds `is:unread`, "last week" changes
@@ -52,7 +55,7 @@ out of scope and stop.
    back in `analyze`. `filter` prints `last_run`, `analyze` (unseen message
    IDs), and `skipped` (previously analyzed messages with `analyzed_at` and
    `bucket`). Only messages in `analyze` are read and classified. If `analyze`
-   is empty, skip to step 6 with an empty message list.
+   is empty, skip to step 5 with an empty message list.
 3. Call `read_email` with `messageId` for external messages in `analyze` whose
    subject or sender suggests a person may be waiting on the user, or where
    the subject is ambiguous. It returns `Thread ID`, Subject, From, To, Date,
@@ -77,8 +80,13 @@ For each action item produce:
 
 - `title` — imperative, at most 120 characters, names the sender or topic,
   e.g. `Approve PR #1234 for swg-lookup-svc (from Alex)`.
-- `due` — `YYYY-MM-DD` only when the conversation states a deadline or meeting
-  date; otherwise `null`. Never invent a deadline.
+- `priority` — `High`, `Medium`, or `Low`:
+  - `High` — explicit deadline within 3 days, incident or escalation, direct
+    ask from a manager or leadership, a PR comment waiting on the user for more
+    than 2 days, or a review request open more than 7 days.
+  - `Medium` — any other request, review request, or PR comment that needs a
+    reply.
+  - `Low` — optional or informational actions with no time pressure.
 
 One conversation yields at most one action item; fold replies into it.
 
@@ -91,87 +99,183 @@ notifications, automated digests, and conversations already handled.
 When a conversation is borderline, put it in FYI and say why; do not add a
 record for a maybe.
 
-## 5. Add action items to the Slack List
+## 5. Collect GitHub items
+
+Run the GitHub collector and pipe its output through the shared state filter:
+
+```bash
+python3 <skill-dir>/scripts/github_items.py | python3 <skill-dir>/scripts/triage_state.py filter
+```
+
+It collects:
+
+- open PRs where the user is a requested reviewer, excluding the
+  `netSkope/infrastructure` repo (override with repeatable `--exclude-repo`),
+  Renovator/bot PRs (`cicd-bot`, `renovator`, and titles starting with
+  `Renovator`), and PRs the user has already approved;
+- comments and reviews with a non-empty body from other humans on the user's
+  open PRs in the last 7 days (`--days`), skipping the user and bots. Review
+  comments in resolved threads are skipped, and review bodies are skipped when
+  every review thread on the PR is resolved, so a PR whose comments are all
+  resolved is not listed. Comments older than the user's latest comment or
+  commit on the PR are also skipped, so a reply or push addresses them even
+  without a resolved thread.
+
+If `github_items.py` fails (non-zero exit, e.g. `gh` not authenticated), skip
+GitHub for this run and quote the error in the reply; continue with mail.
+
+`filter` returns unseen items in `analyze` and previously analyzed ones in
+`skipped`, same as for mail. Each item has an `id`, `kind`
+(`review_request` or `comment`), `repo`, `number`, and `url` (comments also
+have `pr_url`, `pr_title`, `comment_kind`, `author`, `body`).
+
+## 6. Classify each GitHub item
+
+Put every GitHub PR (all items in `analyze` with the same `repo` and `number`)
+in exactly one bucket.
+
+**Action needed**
+
+- `review_request` — the user is asked to review the PR.
+- `comment` — a question, change request, or anything that asks the user to
+  reply or change code. Approvals, LGTM, and `+1`-only comments are not action
+  on their own.
+
+Group every GitHub item for the same PR (`repo` + `number`) within one run
+into a single action item; never create more than one action item per PR. Fold
+approvals, LGTM, and `+1` comments on that PR into the same action item.
+
+- If the PR has a `review_request`, title it
+  `Review <repo>#<number>: <PR title> (from <author>)`, at most 120
+  characters, and link the PR `url`.
+- Otherwise title it `Address PR comments on <repo>#<number>: <PR title>`, at
+  most 120 characters, and link the newest action comment's `url`.
+
+When a title exceeds 120 characters, shorten `<PR title>` and keep the
+prefix, PR reference, and `(from <author>)` intact.
+
+Titles depend only on the PR, never on the comment, so a PR maps to one row in
+the Slack List across runs.
+
+`priority` uses the same `High` / `Medium` / `Low` rule as section 4,
+measured from the PR's `updated_at` (review requests) or the newest action
+comment's `created_at` (comments).
+
+**FYI / no action** — a PR whose items are all approvals, LGTM, or `+1`-only
+comments, and anything already handled.
+
+When an item is borderline, put it in FYI and say why; do not add a record for
+a maybe.
+
+## 7. Add action items to the Slack List
 
 Use the Slack MCP tools; no Slack token is needed.
 
-1. Read the list with `slack_read_list` and `list_title` `Mail Action Items`.
+1. Read the list with `slack_read_list` and `list_title` `Slack Todo`.
    If it returns `list_not_found`, create it:
 
    ```text
-   slack_create_list(name="Mail Action Items", description="Action items from Gmail triage", columns=[{"name": "Task", "type": "text"}, {"name": "Mail", "type": "text"}], todo_mode=true)
+   slack_create_list(name="Slack Todo", description="Todo list triaged from Gmail and GitHub", columns=[{"name": "Task", "type": "text"}, {"name": "Source", "type": "text"}, {"name": "Priority", "type": "select", "options": {"choices": [{"value": "High", "label": "High", "color": "red"}, {"value": "Medium", "label": "Medium", "color": "yellow"}, {"value": "Low", "label": "Low", "color": "gray"}]}}], todo_mode=true)
    ```
 
    Keep the list `ID` and `Link` from the result. `todo_mode` adds the
-   `Completed`, `Assignee`, and `Due Date` columns.
+   `Completed`, `Assignee`, and `Due Date` columns; leave `Assignee` and
+   `Due Date` unused. If the existing list has no `Priority` column, add it
+   with `slack_update_list` and `columns_to_add` using the same select options.
 2. Compare titles against the `Task` column, case- and whitespace-insensitively,
-   whether or not the row is completed. Skip titles already in the list.
-3. For each remaining action item, add one record:
+   whether or not the row is completed.
+3. For each action item whose title is not in the list, add one record:
 
    ```text
    slack_add_list_record(list_id="<list ID>", columns={
      "Task": "<title>",
-     "Mail": "[mail](https://mail.google.com/mail/u/0/#inbox/<Thread ID>)",
-     "Due Date": "<YYYY-MM-DD>"
+     "Source": "[mail](https://mail.google.com/mail/u/0/#inbox/<Thread ID>)",
+     "Priority": "<High|Medium|Low>"
    })
    ```
 
-   Omit `Due Date` when the action item has no due date. Keep the returned
-   record ID and link for each title.
+   For GitHub items, put the link in the same `Source` column:
+   `[PR](<PR url>)` for a review request, `[comment](<comment url>)` for a PR
+   comment. Keep the returned record ID and link for each title.
+4. For a GitHub PR whose title is already in the list and which has new
+   action-worthy comments in `analyze`, update the existing row instead of
+   adding another one:
+
+   ```text
+   slack_update_list_record(list_id="<list ID>", record_id="<existing record ID>", updated_columns={
+     "Source": "[comment](<newest action comment url>)",
+     "Priority": "<High|Medium|Low>",
+     "Completed": false
+   })
+   ```
+
+   Setting `Completed` to false reopens a completed row. Keep the existing
+   record ID and link. If the new items on that PR are all approvals or LGTM,
+   do not update or reopen the row; record them as `fyi`. Mail items whose
+   title is already in the list are skipped.
 
 On a dry run, read the list and compare titles but do not call
-`slack_add_list_record`; report the titles that would be added. If a Slack tool
-call fails, report that the list was not updated and quote the error.
+`slack_add_list_record` or `slack_update_list_record`; report the titles that
+would be added or reopened. If a Slack tool call fails, report that the list
+was not updated and quote the error.
 
-## 6. Record the analysis
+## 8. Record the analysis
 
 Skip this step on a dry run. After the Slack List updates succeed, record
-every message from `analyze` with the time it was analyzed:
+every mail message and GitHub item from `analyze` with the time it was
+analyzed, in one call:
 
 ```bash
 python3 <skill-dir>/scripts/triage_state.py record <<'JSON'
 {"messages": [
   {"id": "<messageId>", "bucket": "action", "title": "Approve PR #1234 (from Alex)", "record_id": "<record ID from slack_add_list_record>"},
   {"id": "<messageId>", "bucket": "waiting"},
-  {"id": "<messageId>", "bucket": "fyi"}
+  {"id": "<messageId>", "bucket": "fyi"},
+  {"id": "gh-review-request:netSkope/prism#15536", "bucket": "action", "title": "Review ...", "record_id": "<record ID>"},
+  {"id": "gh-review-comment:5043150182", "bucket": "action", "title": "Address PR comments on netSkope/dataplane#18445: ...", "record_id": "<record ID>"}
 ]}
 JSON
 ```
 
-Buckets are `action`, `waiting`, and `fyi`. Include `title` and `record_id`
-for `action` items that were added;
-messages folded into one action item share the same title and record_id.
-`record` stamps `analyzed_at` and `last_run` and prints
-`{"recorded": N, "last_run": "..."}`. If `analyze` is empty, still call it with
-`{"messages": []}` to update `last_run`. If adding to the Slack List failed,
-do not record, so the next run retries these messages.
+Buckets are `action`, `waiting`, and `fyi`. Use the `id` from `github_items.py`
+verbatim for GitHub items. Include `title` and `record_id` for `action` items
+that were added or reopened; messages or comments folded into one action item
+share the same title and record_id. `record` stamps `analyzed_at` and `last_run` and
+prints `{"recorded": N, "last_run": "..."}`. If `analyze` is empty for both
+sources, still call it with `{"messages": []}` to update `last_run`. If adding
+to the Slack List failed, do not record the items that failed to add, so the
+next run retries them.
 
-## 7. DM the summary
+## 9. DM the summary
 
-On a real run that added at least one record, DM the summary to the user with
-`slack_send_message` and `channel_id` `U0907JUPH9N`:
+On a real run that added or reopened at least one record, DM the summary to the
+user with `slack_send_message` and `channel_id` `U0907JUPH9N`:
 
 ```text
-Mail action items added (analyzed at <last_run>)
-- <title> — [mail](<mail link>) · [record](<record link>)
+Action items added (analyzed at <last_run>)
+- [<priority>] <title> — [mail](<mail link>) · [record](<record link>)
+- [<priority>] <title> — [comment](<comment link>) · [record](<record link>)
+- [<priority>] <title> — [comment](<comment link>) · reopened · [record](<record link>)
 List: <list Link>
 ```
 
-Include one line per added record. Skip the DM on a dry run or when no record
-was added. If the DM fails, report the error in the reply; the list records
-and state are already saved.
+Include one line per added or reopened record. Skip the DM on a dry run or when
+no record was added or reopened. If the DM fails, report the error in the
+reply; the list records and state are already saved.
 
-## 8. Reply
+## 10. Reply
 
 Open with the analysis time from `record`, the skipped count, and the Slack
 List link:
 
 ```markdown
-Analyzed at <last_run>. Skipped <N> previously analyzed messages.
+Analyzed at <last_run>. Skipped <N> previously analyzed items.
 Slack List: <list Link>
 
 ## Action items added to Slack List (N)
-- **<title>** — <sender>, "<subject>" — due <date or "no deadline"> ([mail](https://mail.google.com/mail/u/0/#inbox/<Thread ID>))
+- [<priority>] **<title>** — <sender>, "<subject>" ([mail](https://mail.google.com/mail/u/0/#inbox/<Thread ID>))
+- [<priority>] **<title>** — <repo>#<number>, @<author>[, @<author>...] ([PR](<url>) or [comment](<url>))
+- [<priority>] **<title>** — reopened with new comment ([comment](<url>))
 - **<title>** — already in list
 
 ## Waiting on others (N)
@@ -181,9 +285,11 @@ Slack List: <list Link>
 - <sender>, "<subject>" — <one-line reason>
 ```
 
-Do not list skipped messages individually. When `analyze` is empty, say no new
-mail was found since the previous run and stop after the opening line. On a
-dry run, title the first section `Would add to Slack List (N)` and state that
-nothing was added or recorded. Use the `Thread ID` from `read_email` for the
-mail link. Report only the records actually added or skipped; never claim an
-item was added when it was skipped or the call failed.
+Do not list skipped items individually. When `analyze` is empty for both mail
+and GitHub, say no new mail or GitHub items were found since the previous run
+and stop after the opening line. On a dry run, title the first section
+`Would add or reopen in Slack List (N)` and state that nothing was added,
+updated, or recorded.
+Use the `Thread ID` from `read_email` for the mail link. Report only the
+records actually added or skipped; never claim an item was added when it was
+skipped or the call failed.

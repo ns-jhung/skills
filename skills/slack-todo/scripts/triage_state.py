@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Track analyzed Gmail messages so reruns skip them."""
+"""Track analyzed Gmail messages and GitHub items so reruns skip them."""
 
 import argparse
 import json
@@ -50,7 +50,10 @@ def read_messages(raw):
         data = json.loads(raw)
     except json.JSONDecodeError as err:
         sys.exit(f"invalid JSON input: {err}")
-    messages = data.get("messages") if isinstance(data, dict) else data
+    if isinstance(data, dict):
+        messages = data.get("messages", data.get("items"))
+    else:
+        messages = data
     if not isinstance(messages, list):
         sys.exit("input must be a JSON list or an object with a messages list")
     for message in messages:
