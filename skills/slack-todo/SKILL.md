@@ -1,7 +1,7 @@
 ---
 name: slack-todo
 version: 1.3.0
-description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list and lists the remaining items after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", "clean up my Slack todo list", "list all", or "show my Slack todo list".
+description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list and lists the remaining items after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, archive done items, or see what is left on the Slack todo list — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", "clean up my Slack todo list", "list all my Slack todos", "show my Slack todo list", or "what's left on my todo list".
 disable-model-invocation: false
 ---
 
@@ -296,33 +296,32 @@ records actually added or skipped; never claim an item was added when it was
 skipped or the call failed.
 
 After the reply, run section 11 to clear completed records and list the
-remaining items, unless this is a dry run.
+remaining items. On a dry run, section 11 lists without clearing.
 
 ## 11. Clear completed items and list the rest
 
 Run this instead of sections 1-10 when the user asks to archive, clear, or
-clean up completed items, or to see the whole list ("archive done list", "clear
-completed todos", "clean up Slack Todo", "list all", "show my Slack todo
-list"). It blanks the cells of completed records in the `Slack Todo` list, then
-reports every record that is left. Mail, GitHub, and triage state are
-untouched.
+clean up completed items, or to see what is left on the list ("archive done
+list", "clear completed todos", "clean up Slack Todo", "list all my Slack
+todos", "show my Slack todo list"). It blanks the cells of completed records in
+the `Slack Todo` list, then reports every record that is left. Mail, GitHub,
+and triage state are untouched.
 
-Section 10 also sends every non-dry-run triage here after the reply, so a
-normal run clears completed records and lists the rest too.
+Section 10 also sends every triage here after the reply, so a normal run clears
+completed records and lists the rest too.
+
+Clearing is part of every run of this section. Do not ask the user to confirm
+it. On a dry run, skip step 3 and report the completed records as
+`Would clear (N)` instead of a cleared count.
 
 1. Read the list with `slack_read_list` and `list_title` `Slack Todo`, following
    `cursor` until `next_cursor` is empty. If it returns `list_not_found`, say
    there is nothing to clear or list and stop.
-2. Split the records in two. A record is completed when its `Completed` column
-   is `1` (checked). A record is remaining when its `Task` cell is not empty and
-   the record is not completed. A row with an empty `Task` is a blank left by an
-   earlier clear; ignore it.
-3. If there are completed records, list them (title and record ID) and ask the
-   user to confirm. Clearing is permanent, so never clear without an explicit
-   yes. Treat either of these as the yes and skip the question: the user
-   pre-approved clearing in the request (for example in a scheduled run), or
-   this is the automatic clear after a triage run.
-4. For each confirmed record, clear every column in one call:
+2. Ignore every row with an empty `Task`, completed or not. It is a blank left
+   by an earlier clear. Split the other records in two. A record is completed
+   when its `Completed` column is `1` (checked). Every other record is
+   remaining.
+3. For each completed record, clear every column in one call:
 
    ```text
    slack_update_list_record(list_id="<list ID>", record_id="<record ID>", updated_columns={
@@ -337,15 +336,16 @@ normal run clears completed records and lists the rest too.
 
    Clearing `Completed` keeps the blank row out of the next run's completed
    set. The row itself stays in the list; Slack MCP has no tool to delete it.
+4. Report the cleared count. If a call fails, quote the error and name the
+   records that were not cleared.
 5. Report every remaining record, one line each:
 
    ```markdown
    ## Remaining in Slack Todo (N)
-   - [<priority>] <Task> — <Source> · record `<record ID>`
+   - [<priority>] **<Task>** — <Source>
    ```
 
-   Use the `Source` cell verbatim so its mail or comment link survives, and use
-   `Priority` when the record has one. When nothing remains, say the list is
-   empty.
-6. Report the cleared count and the list link. If a call fails, quote the error
-   and name the records that were not cleared.
+   Use the `Source` cell verbatim so its mail or comment link survives. Omit
+   `[<priority>] ` when `Priority` is empty. When nothing remains, say the list
+   is empty. End with the list link, except after a triage run, where section
+   10 already gave it.
