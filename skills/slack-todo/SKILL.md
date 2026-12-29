@@ -1,7 +1,7 @@
 ---
 name: slack-todo
-version: 1.4.0
-description: Triage Gmail Inbox mail (minus the External label), GitHub PRs (review requests outside the infrastructure repo, new comments on the user's open PRs), and Slack messages that tag the user, then add the items needing the user's action to the Slack List "Slack Todo". Reruns skip analyzed items. DMs a summary when records are added. Supports a dry run. Clears completed records and lists what remains after each run or on request. Use when the user asks to organize or triage their inbox, find mail, PRs, or Slack mentions that need a reply, sync action items to Slack, archive done items, or see what is left on the todo list, e.g. "check my email", "triage my inbox", "check my PRs", "what am I tagged in on Slack", "add action items to my Slack todo list", "clear completed todos", "show my Slack todo list".
+version: 1.5.0
+description: Triage Gmail Inbox mail (minus the External label), GitHub PRs (review requests outside the infrastructure repo, new comments on the user's open PRs), and Slack, Jira, and Confluence mentions of the user, then add the items needing the user's action to the Slack List "Slack Todo". Reruns skip analyzed items. DMs a summary when records are added. Supports a dry run. Clears completed records and lists what remains after each run or on request. Use when the user asks to organize or triage their inbox, find mail, PRs, or Slack, Jira, or wiki mentions that need a reply, sync action items to Slack, archive done items, or see what is left on the todo list, e.g. "check my email", "triage my inbox", "check my PRs", "what am I tagged in on Slack or Jira", "add action items to my Slack todo list", "clear completed todos", "show my Slack todo list".
 disable-model-invocation: false
 ---
 
@@ -9,9 +9,9 @@ disable-model-invocation: false
 
 Read recent Gmail from the Inbox (excluding the External label) and GitHub PRs
 awaiting the user's review or carrying new comments on the user's open PRs,
-plus Slack messages that tag the user, decide which items need the user to act, and add one record to the
-`Slack Todo` Slack List per action item. Mailbox, GitHub, and Slack
-messages stay untouched. Items already analyzed are skipped on rerun.
+plus Slack messages, Jira tickets, and Confluence pages that tag the user, decide which items need the user to act, and add one record to the
+`Slack Todo` Slack List per action item. Mailbox, GitHub, Slack, Jira, and
+Confluence contents stay untouched. Items already analyzed are skipped on rerun.
 
 ## 1. Check prerequisites
 
@@ -26,6 +26,9 @@ messages stay untouched. Items already analyzed are skipped on rerun.
   they are not, skip Slack mentions, still present the triage result, and tell
   the user the Slack MCP connection needs to be connected with `search:read`,
   `lists:read`, and `lists:write`.
+- `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` must be set
+  for Jira and Confluence mentions. If they are not, skip that source and
+  point the user to the `jira` skill setup.
 - Triage state lives in `~/.claude/slack-todo-state.json` (override with
   `SLACK_TODO_STATE`). `triage_state.py` creates it on the first record.
 
@@ -214,7 +217,51 @@ Title an action item `Reply to <sender> in <#channel or DM>: <topic>`, at
 most 120 characters; the title depends only on the thread, so a thread maps to
 one row across runs. Link the newest action mention's `Permalink`.
 
-## 8. Add action items to the Slack List
+## 8. Collect and classify Jira and Confluence mentions
+
+Run the Atlassian collector and pipe its output through the shared state
+filter:
+
+```bash
+python3 <skill-dir>/scripts/atlassian_mentions.py | python3 <skill-dir>/scripts/triage_state.py filter
+```
+
+It reads `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` (the
+same variables as the `jira` skill) and collects, for the last 7 days
+(`--days`):
+
+- Jira comments and issue descriptions that @mention the user, skipping the
+  user, automation accounts, and comments older than the user's latest
+  comment on the issue, so a reply addresses them;
+- Confluence pages, blog posts, and comments that @mention the user and were
+  last edited by someone else in the window.
+
+If the collector fails (non-zero exit, e.g. a variable is unset or the token
+expired), skip Jira and Confluence for this run and quote the error in the
+reply; continue with the other sources.
+
+Jira items have `id` (`jira-comment:<id>` or `jira-description:<key>`),
+`key`, `summary`, `status`, `url`, `author`, `created_at`, and `body`.
+Confluence items have `id` (`confluence-mention:<content id>`),
+`content_type`, `title`, `space`, `url`, `author`, `modified_at`, and `body`,
+an excerpt around the mention marked `@me`.
+
+Group items in `analyze` by Jira `key` or Confluence `title` and classify each
+group by the section 4 buckets and priority rule, reading `body`:
+
+- **Action needed** — the mention asks the user a question, assigns them a
+  task, or waits on their input or review.
+- **FYI / no action** — a cc, a mention in passing, or a meeting note that
+  lists the user without an ask. A `Closed` or `Resolved` status alone does not
+  make a mention FYI; a direct question on such a ticket is still action.
+
+Title a Jira action item `Reply on <key>: <summary> (from <author>)` and a
+Confluence one `Reply on Confluence "<title>" (from <author>)`, at most 120
+characters, shortening `<summary>` or `<title>` first. The title depends only
+on the ticket or page, so it maps to one row across runs. Link the newest
+action item's `url`.
+
+## 9. Add action items to the Slack List
 
 Use the Slack MCP tools; no Slack token is needed.
 
@@ -243,10 +290,11 @@ Use the Slack MCP tools; no Slack token is needed.
 
    For GitHub items, put the link in the same `Source` column:
    `[PR](<PR url>)` for a review request, `[comment](<comment url>)` for a PR
-   comment. For a Slack mention, use `[slack](<Permalink>)`. Keep the returned
-   record ID and link for each title.
-4. For a GitHub PR whose title is already in the list and which has new
-   action-worthy comments in `analyze`, update the existing row instead of
+   comment. For a Slack mention, use `[slack](<Permalink>)`; for Jira,
+   `[jira](<url>)`; for Confluence, `[wiki](<url>)`. Keep the returned record
+   ID and link for each title.
+4. For a GitHub PR or Jira ticket whose title is already in the list and
+   which has new action-worthy comments or mentions in `analyze`, update the existing row instead of
    adding another one:
 
    ```text
@@ -257,20 +305,23 @@ Use the Slack MCP tools; no Slack token is needed.
    })
    ```
 
+   For a Jira ticket, `Source` is `[jira](<newest action mention url>)`.
    Setting `Completed` to false reopens a completed row. Keep the existing
    record ID and link. If the new items on that PR are all approvals or LGTM,
-   do not update or reopen the row; record them as `fyi`. Mail and Slack
-   mention items whose title is already in the list are skipped.
+   do not update or reopen the row; record them as `fyi`. Mail, Slack
+   mention, and Confluence items whose title is already in the list are
+   skipped.
 
 On a dry run, read the list and compare titles but do not call
 `slack_add_list_record` or `slack_update_list_record`; report the titles that
 would be added or reopened. If a Slack tool call fails, report that the list
 was not updated and quote the error.
 
-## 9. Record the analysis
+## 10. Record the analysis
 
 Skip this step on a dry run. After the Slack List updates succeed, record
-every mail message, GitHub item, and Slack mention from `analyze` with the
+every mail message, GitHub item, and Slack, Jira, and Confluence mention
+from `analyze` with the
 time it was analyzed, in one call:
 
 ```bash
@@ -281,14 +332,16 @@ python3 <skill-dir>/scripts/triage_state.py record <<'JSON'
   {"id": "<messageId>", "bucket": "fyi"},
   {"id": "gh-review-request:netSkope/prism#15536", "bucket": "action", "title": "Review ...", "record_id": "<record ID>"},
   {"id": "gh-review-comment:5043150182", "bucket": "action", "title": "Address PR comments on netSkope/dataplane#18445: ...", "record_id": "<record ID>"},
-  {"id": "slack-mention:C0CR5GB31G8:1797986405.509349", "bucket": "action", "title": "Reply to Jean Cheng in #ngc-vpe-troubleshooting: ...", "record_id": "<record ID>"}
+  {"id": "slack-mention:C0CR5GB31G8:1797986405.509349", "bucket": "action", "title": "Reply to Jean Cheng in #ngc-vpe-troubleshooting: ...", "record_id": "<record ID>"},
+  {"id": "jira-comment:22467166", "bucket": "action", "title": "Reply on ENG-1521401: ... (from Jackie Cheng)", "record_id": "<record ID>"},
+  {"id": "confluence-mention:8916174468", "bucket": "fyi"}
 ]}
 JSON
 ```
 
 Buckets are `action`, `waiting`, and `fyi`. Use the `id` from `github_items.py`
-verbatim for GitHub items and the `slack-mention:` id from section 7 for Slack
-mentions. Include `title` and `record_id` for `action` items
+and `atlassian_mentions.py` verbatim for their items and the `slack-mention:`
+id from section 7 for Slack mentions. Include `title` and `record_id` for `action` items
 that were added or reopened; messages or comments folded into one action item
 share the same title and record_id. `record` stamps `analyzed_at` and `last_run` and
 prints `{"recorded": N, "last_run": "..."}`. If `analyze` is empty for every
@@ -296,7 +349,7 @@ source, still call it with `{"messages": []}` to update `last_run`. If adding
 to the Slack List failed, do not record the items that failed to add, so the
 next run retries them.
 
-## 10. DM the summary
+## 11. DM the summary
 
 On a real run that added or reopened at least one record, DM the summary to the
 user with `slack_send_message` and `channel_id` `U0907JUPH9N`:
@@ -307,6 +360,7 @@ Action items added (analyzed at <last_run>)
 - [<priority>] <title> — [comment](<comment link>) · [record](<record link>)
 - [<priority>] <title> — [comment](<comment link>) · reopened · [record](<record link>)
 - [<priority>] <title> — [slack](<permalink>) · [record](<record link>)
+- [<priority>] <title> — [jira](<url>) or [wiki](<url>) · [record](<record link>)
 List: <list Link>
 ```
 
@@ -314,7 +368,7 @@ Include one line per added or reopened record. Skip the DM on a dry run or when
 no record was added or reopened. If the DM fails, report the error in the
 reply; the list records and state are already saved.
 
-## 11. Reply
+## 12. Reply
 
 Open with the analysis time from `record`, the skipped count, and the Slack
 List link:
@@ -328,6 +382,7 @@ Slack List: <list Link>
 - [<priority>] **<title>** — <repo>#<number>, @<author>[, @<author>...] ([PR](<url>) or [comment](<url>))
 - [<priority>] **<title>** — reopened with new comment ([comment](<url>))
 - [<priority>] **<title>** — <sender>, <#channel or DM> ([slack](<permalink>))
+- [<priority>] **<title>** — <author>, <key or page title> ([jira](<url>) or [wiki](<url>))
 - **<title>** — already in list
 
 ## Waiting on others (N)
@@ -337,8 +392,8 @@ Slack List: <list Link>
 - <sender>, "<subject>" — <one-line reason>
 ```
 
-Do not list skipped items individually. When `analyze` is empty for mail,
-GitHub, and Slack mentions, say no new items were found since the previous run
+Do not list skipped items individually. When `analyze` is empty for every
+source, say no new items were found since the previous run
 and skip the empty sections. On a dry run, title the first section
 `Would add or reopen in Slack List (N)` and state that nothing was added,
 updated, recorded, or cleared.
@@ -346,19 +401,19 @@ Use the `Thread ID` from `read_email` for the mail link. Report only the
 records actually added or skipped; never claim an item was added when it was
 skipped or the call failed.
 
-After the reply, run section 12 to clear completed records and list the
-remaining items. On a dry run, section 12 lists without clearing.
+After the reply, run section 13 to clear completed records and list the
+remaining items. On a dry run, section 13 lists without clearing.
 
-## 12. Clear completed items and list the rest
+## 13. Clear completed items and list the rest
 
-Run this instead of sections 1-11 when the user asks to archive, clear, or
+Run this instead of sections 1-12 when the user asks to archive, clear, or
 clean up completed items, or to see what is left on the list ("archive done
 list", "clear completed todos", "clean up Slack Todo", "list all my Slack
 todos", "show my Slack todo list"). It blanks the cells of completed records in
 the `Slack Todo` list, then reports every record that is left. Mail, GitHub,
 and triage state are untouched.
 
-Section 11 also sends every triage here after the reply, so a normal run clears
+Section 12 also sends every triage here after the reply, so a normal run clears
 completed records and lists the rest too.
 
 Clearing is part of every run of this section. Do not ask the user to confirm
@@ -399,4 +454,4 @@ it. On a dry run, skip step 3 and report the completed records as
    Use the `Source` cell verbatim so its mail or comment link survives. Omit
    `[<priority>] ` when `Priority` is empty. When nothing remains, say the list
    is empty. End with the list link, except after a triage run, where section
-   11 already gave it.
+   12 already gave it.
