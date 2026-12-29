@@ -9,7 +9,8 @@
     {
       "name": "jhung-skills",
       "source": "./",
-      "description": "Personal skills for Netskope workflows"
+      "description": "Personal skills for Netskope workflows",
+      "version": "1.0.0"
     }
   ]
 }
