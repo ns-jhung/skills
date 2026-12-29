@@ -1,7 +1,7 @@
 ---
 name: slack-todo
 version: 1.1.0
-description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", or "clean up my Slack todo list".
+description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", or "clean up my Slack todo list".
 disable-model-invocation: false
 ---
 
@@ -288,12 +288,15 @@ Slack List: <list Link>
 
 Do not list skipped items individually. When `analyze` is empty for both mail
 and GitHub, say no new mail or GitHub items were found since the previous run
-and stop after the opening line. On a dry run, title the first section
+and skip the empty sections. On a dry run, title the first section
 `Would add or reopen in Slack List (N)` and state that nothing was added,
-updated, or recorded.
+updated, recorded, or cleared.
 Use the `Thread ID` from `read_email` for the mail link. Report only the
 records actually added or skipped; never claim an item was added when it was
 skipped or the call failed.
+
+After the reply, run section 11 to clear completed records, unless this is a
+dry run.
 
 ## 11. Clear completed items
 
@@ -302,15 +305,19 @@ clean up completed items ("archive done list", "clear completed todos", "clean
 up Slack Todo"). It blanks the cells of completed records in the `Slack Todo`
 list; mail, GitHub, and triage state are untouched.
 
+Section 10 also sends every non-dry-run triage here after the reply, so a
+normal run clears completed records too.
+
 1. Read the list with `slack_read_list` and `list_title` `Slack Todo`, following
    `cursor` until `next_cursor` is empty. If it returns `list_not_found`, say
    there is nothing to clear and stop.
 2. Completed records are those whose `Completed` column is `1` (checked). If
    there are none, say so and stop.
 3. List the completed records (title and record ID) and ask the user to confirm.
-   Clearing is permanent, so never clear without an explicit yes. When the
-   user already pre-approved clearing in the request, for example in a
-   scheduled run, treat that as the yes and skip the question.
+   Clearing is permanent, so never clear without an explicit yes. Treat either
+   of these as the yes and skip the question: the user pre-approved clearing in
+   the request (for example in a scheduled run), or this is the automatic clear
+   after a triage run.
 4. For each confirmed record, clear every column in one call:
 
    ```text
