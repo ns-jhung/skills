@@ -1,6 +1,6 @@
 ---
 name: slack-todo
-version: 1.1.0
+version: 1.2.0
 description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", or "clean up my Slack todo list".
 disable-model-invocation: false
 ---
