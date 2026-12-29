@@ -1,7 +1,7 @@
 ---
 name: slack-todo
-version: 1.2.0
-description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", or "clean up my Slack todo list".
+version: 1.3.0
+description: Triage Gmail Inbox mail (excluding the External label) and GitHub PRs (review requests outside the infrastructure repo, plus new comments on the user's open PRs) to find what needs the user's action and add those action items to the Slack List "Slack Todo" (a task tracker with Completed and Priority columns). Reruns skip items already analyzed and record the analysis time. DMs a summary to the user when records are added. Supports a dry run that previews without adding records or recording state. Also clears completed records from the list and lists the remaining items after each triage run or on request. Use whenever the user asks to organize mail, review their inbox, find emails they need to act on, check what mail or PRs need a reply, sync email or GitHub action items to Slack, or archive done items — including phrases like "check my email", "what do I need to action in mail", "organize my inbox", "triage my inbox", "check my PRs", "add email action items to Slack", "add action items to my Slack todo list", "archive done list", "clear completed todos", "clean up my Slack todo list", "list all", or "show my Slack todo list".
 disable-model-invocation: false
 ---
 
@@ -295,29 +295,33 @@ Use the `Thread ID` from `read_email` for the mail link. Report only the
 records actually added or skipped; never claim an item was added when it was
 skipped or the call failed.
 
-After the reply, run section 11 to clear completed records, unless this is a
-dry run.
+After the reply, run section 11 to clear completed records and list the
+remaining items, unless this is a dry run.
 
-## 11. Clear completed items
+## 11. Clear completed items and list the rest
 
 Run this instead of sections 1-10 when the user asks to archive, clear, or
-clean up completed items ("archive done list", "clear completed todos", "clean
-up Slack Todo"). It blanks the cells of completed records in the `Slack Todo`
-list; mail, GitHub, and triage state are untouched.
+clean up completed items, or to see the whole list ("archive done list", "clear
+completed todos", "clean up Slack Todo", "list all", "show my Slack todo
+list"). It blanks the cells of completed records in the `Slack Todo` list, then
+reports every record that is left. Mail, GitHub, and triage state are
+untouched.
 
 Section 10 also sends every non-dry-run triage here after the reply, so a
-normal run clears completed records too.
+normal run clears completed records and lists the rest too.
 
 1. Read the list with `slack_read_list` and `list_title` `Slack Todo`, following
    `cursor` until `next_cursor` is empty. If it returns `list_not_found`, say
-   there is nothing to clear and stop.
-2. Completed records are those whose `Completed` column is `1` (checked). If
-   there are none, say so and stop.
-3. List the completed records (title and record ID) and ask the user to confirm.
-   Clearing is permanent, so never clear without an explicit yes. Treat either
-   of these as the yes and skip the question: the user pre-approved clearing in
-   the request (for example in a scheduled run), or this is the automatic clear
-   after a triage run.
+   there is nothing to clear or list and stop.
+2. Split the records in two. A record is completed when its `Completed` column
+   is `1` (checked). A record is remaining when its `Task` cell is not empty and
+   the record is not completed. A row with an empty `Task` is a blank left by an
+   earlier clear; ignore it.
+3. If there are completed records, list them (title and record ID) and ask the
+   user to confirm. Clearing is permanent, so never clear without an explicit
+   yes. Treat either of these as the yes and skip the question: the user
+   pre-approved clearing in the request (for example in a scheduled run), or
+   this is the automatic clear after a triage run.
 4. For each confirmed record, clear every column in one call:
 
    ```text
@@ -333,5 +337,15 @@ normal run clears completed records too.
 
    Clearing `Completed` keeps the blank row out of the next run's completed
    set. The row itself stays in the list; Slack MCP has no tool to delete it.
-5. Report the cleared count and the list link. If a call fails, quote the error
+5. Report every remaining record, one line each:
+
+   ```markdown
+   ## Remaining in Slack Todo (N)
+   - [<priority>] <Task> — <Source> · record `<record ID>`
+   ```
+
+   Use the `Source` cell verbatim so its mail or comment link survives, and use
+   `Priority` when the record has one. When nothing remains, say the list is
+   empty.
+6. Report the cleared count and the list link. If a call fails, quote the error
    and name the records that were not cleared.
