@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect recent Jira comments and Confluence content that @mention me."""
+"""Collect Jira mentions, assigned tickets due soon, and Confluence mentions."""
 
 import argparse
 import base64
@@ -11,7 +11,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 
 def env(name):
@@ -112,6 +112,36 @@ def jira_items(me, cutoff, days):
             return items
 
 
+def jira_due_items(days):
+    items, token = [], None
+    today = date.today()
+    while True:
+        params = {
+            "jql": f'assignee = currentUser() AND resolution = Unresolved AND duedate >= startOfDay() AND duedate <= endOfDay("+{days}d") ORDER BY duedate ASC',
+            "fields": "summary,status,duedate",
+            "maxResults": 50,
+        }
+        if token:
+            params["nextPageToken"] = token
+        page = get("/rest/api/3/search/jql", params)
+        for issue in page.get("issues", []):
+            key, f = issue["key"], issue["fields"]
+            due_date = date.fromisoformat(f["duedate"])
+            priority_band = "high" if (due_date - today).days <= 3 else "medium"
+            items.append({
+                "id": f"jira-due:{key}:{f['duedate']}:{priority_band}",
+                "kind": "jira_due",
+                "key": key,
+                "summary": f["summary"],
+                "status": f["status"]["name"],
+                "url": f"{SITE}/browse/{key}",
+                "due_date": f["duedate"],
+            })
+        token = page.get("nextPageToken")
+        if not token:
+            return items
+
+
 def storage_excerpt(storage, me):
     marked = re.sub(rf'<ac:link>\s*<ri:user ri:account-id="{re.escape(me)}"[^>]*/>\s*</ac:link>', " @me ", storage)
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", marked))).strip()
@@ -150,11 +180,11 @@ def confluence_items(me, days):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--days", type=int, default=7, help="lookback window in days")
+    parser.add_argument("--days", type=int, default=7, help="lookback and due-ahead window in days")
     args = parser.parse_args()
     me = get("/rest/api/3/myself")["accountId"]
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.days)
-    items = jira_items(me, cutoff, args.days) + confluence_items(me, args.days)
+    items = jira_items(me, cutoff, args.days) + jira_due_items(args.days) + confluence_items(me, args.days)
     print(json.dumps({"items": items}, indent=2))
 
 

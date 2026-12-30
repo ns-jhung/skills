@@ -1,15 +1,17 @@
 ---
 name: slack-todo
 version: 1.5.0
-description: Triage Gmail Inbox mail (minus the External label), GitHub PRs (review requests outside the infrastructure repo, new comments on the user's open PRs), and Slack, Jira, and Confluence mentions of the user, then add the items needing the user's action to the Slack List "Slack Todo". Reruns skip analyzed items. DMs a summary when records are added. Supports a dry run. Clears completed records and lists what remains after each run or on request. Use when the user asks to organize or triage their inbox, find mail, PRs, or Slack, Jira, or wiki mentions that need a reply, sync action items to Slack, archive done items, or see what is left on the todo list, e.g. "check my email", "triage my inbox", "check my PRs", "what am I tagged in on Slack or Jira", "add action items to my Slack todo list", "clear completed todos", "show my Slack todo list".
+description: Triage Gmail Inbox mail (minus the External label), GitHub PRs (review requests outside the infrastructure repo, new comments on the user's open PRs), Slack, Jira, and Confluence mentions of the user, and assigned Jira tickets due in the next 7 days, then add the items needing the user's action to the Slack List "Slack Todo". Reruns skip analyzed items. DMs a summary when records are added. Supports a dry run. Clears completed records and lists what remains after each run or on request. Use when the user asks to organize or triage their inbox, find mail, PRs, Slack, Jira, or wiki mentions that need a reply, find their Jira tickets due this week, sync action items to Slack, archive done items, or see what is left on the todo list, e.g. "check my email", "triage my inbox", "check my PRs", "what am I tagged in on Slack or Jira", "which of my Jira tickets are due soon", "add action items to my Slack todo list", "clear completed todos", "show my Slack todo list".
 disable-model-invocation: false
 ---
 
 # Mail and GitHub triage to Slack List
 
 Read recent Gmail from the Inbox (excluding the External label) and GitHub PRs
-awaiting the user's review or carrying new comments on the user's open PRs,
-plus Slack messages, Jira tickets, and Confluence pages that tag the user, decide which items need the user to act, and add one record to the
+awaiting the user's review or carrying new comments on the user's open PRs.
+Include Slack messages, Jira tickets, and Confluence pages that tag the user.
+Also include unresolved Jira tickets assigned to the user that are due in the
+next 7 days. Decide which items need the user to act, and add one record to the
 `Slack Todo` Slack List per action item. Mailbox, GitHub, Slack, Jira, and
 Confluence contents stay untouched. Items already analyzed are skipped on rerun.
 
@@ -217,7 +219,7 @@ Title an action item `Reply to <sender> in <#channel or DM>: <topic>`, at
 most 120 characters; the title depends only on the thread, so a thread maps to
 one row across runs. Link the newest action mention's `Permalink`.
 
-## 8. Collect and classify Jira and Confluence mentions
+## 8. Collect and classify Jira and Confluence items
 
 Run the Atlassian collector and pipe its output through the shared state
 filter:
@@ -227,8 +229,8 @@ python3 <skill-dir>/scripts/atlassian_mentions.py | python3 <skill-dir>/scripts/
 ```
 
 It reads `ATLASSIAN_SITE`, `ATLASSIAN_EMAIL`, and `ATLASSIAN_API_TOKEN` (the
-same variables as the `jira` skill) and collects, for the last 7 days
-(`--days`):
+same variables as the `jira` skill). For the last 7 days (`--days`), it
+collects:
 
 - Jira comments and issue descriptions that @mention the user, skipping the
   user, automation accounts, and comments older than the user's latest
@@ -236,18 +238,24 @@ same variables as the `jira` skill) and collects, for the last 7 days
 - Confluence pages, blog posts, and comments that @mention the user and were
   last edited by someone else in the window.
 
+It also collects unresolved Jira tickets assigned to the user with a due date
+from today through `--days` days ahead.
+
 If the collector fails (non-zero exit, e.g. a variable is unset or the token
 expired), skip Jira and Confluence for this run and quote the error in the
 reply; continue with the other sources.
 
-Jira items have `id` (`jira-comment:<id>` or `jira-description:<key>`),
-`key`, `summary`, `status`, `url`, `author`, `created_at`, and `body`.
-Confluence items have `id` (`confluence-mention:<content id>`),
-`content_type`, `title`, `space`, `url`, `author`, `modified_at`, and `body`,
-an excerpt around the mention marked `@me`.
+Jira mention items have `id` (`jira-comment:<id>` or
+`jira-description:<key>`), `key`, `summary`, `status`, `url`, `author`,
+`created_at`, and `body`. Jira due items have `id`
+(`jira-due:<key>:<due_date>:<priority band>`), `kind` (`jira_due`), `key`,
+`summary`, `status`, `url`, and `due_date`. Confluence
+items have `id` (`confluence-mention:<content id>`), `content_type`, `title`,
+`space`, `url`, `author`, `modified_at`, and `body`, an excerpt around the
+mention marked `@me`.
 
-Group items in `analyze` by Jira `key` or Confluence `title` and classify each
-group by the section 4 buckets and priority rule, reading `body`:
+Group items in `analyze` by Jira `key` or Confluence `title`. Classify mentions
+by the section 4 buckets and priority rule, reading `body`:
 
 - **Action needed** — the mention asks the user a question, assigns them a
   task, or waits on their input or review.
@@ -255,11 +263,17 @@ group by the section 4 buckets and priority rule, reading `body`:
   lists the user without an ask. A `Closed` or `Resolved` status alone does not
   make a mention FYI; a direct question on such a ticket is still action.
 
-Title a Jira action item `Reply on <key>: <summary> (from <author>)` and a
-Confluence one `Reply on Confluence "<title>" (from <author>)`, at most 120
-characters, shortening `<summary>` or `<title>` first. The title depends only
-on the ticket or page, so it maps to one row across runs. Link the newest
-action item's `url`.
+Every Jira due item is action needed. Set its priority to High when the due
+date is within 3 days, including today. Set it to Medium otherwise. Produce at
+most one action item per Jira ticket. When a ticket has an action-worthy
+mention and a due item, use the mention title and link. Keep the High priority
+when its due date is within 3 days.
+
+Title a Jira mention action item `Reply on <key>: <summary> (from <author>)`.
+Title a Jira due action item `Complete <key>: <summary> (due <due_date>)`.
+Title a Confluence action item `Reply on Confluence "<title>" (from <author>)`.
+Keep titles at most 120 characters, shortening `<summary>` or `<title>` first.
+Link the due item's `url` or the newest action mention's `url`.
 
 ## 9. Add action items to the Slack List
 
@@ -277,7 +291,9 @@ Use the Slack MCP tools; no Slack token is needed.
    `Due Date` unused. If the existing list has no `Priority` column, add it
    with `slack_update_list` and `columns_to_add` using the same select options.
 2. Compare titles against the `Task` column, case- and whitespace-insensitively,
-   whether or not the row is completed.
+   whether or not the row is completed. For Jira items, also match the complete
+   `<key>` token in the `Task` column. Treat the row as the same ticket when its
+   title differs. Do not match a substring, so `ENG-1` does not match `ENG-10`.
 3. For each action item whose title is not in the list, add one record:
 
    ```text
@@ -293,24 +309,24 @@ Use the Slack MCP tools; no Slack token is needed.
    comment. For a Slack mention, use `[slack](<Permalink>)`; for Jira,
    `[jira](<url>)`; for Confluence, `[wiki](<url>)`. Keep the returned record
    ID and link for each title.
-4. For a GitHub PR or Jira ticket whose title is already in the list and
-   which has new action-worthy comments or mentions in `analyze`, update the existing row instead of
+4. For a GitHub PR or Jira ticket with an existing row and new action-worthy
+   comments, mentions, or due items in `analyze`, update the row instead of
    adding another one:
 
    ```text
    slack_update_list_record(list_id="<list ID>", record_id="<existing record ID>", updated_columns={
+     "Task": "<current action item title>",
      "Source": "[comment](<newest action comment url>)",
      "Priority": "<High|Medium|Low>",
      "Completed": false
    })
    ```
 
-   For a Jira ticket, `Source` is `[jira](<newest action mention url>)`.
-   Setting `Completed` to false reopens a completed row. Keep the existing
-   record ID and link. If the new items on that PR are all approvals or LGTM,
-   do not update or reopen the row; record them as `fyi`. Mail, Slack
-   mention, and Confluence items whose title is already in the list are
-   skipped.
+   For a Jira ticket, `Source` is `[jira](<current action item url>)`. Setting
+   `Completed` to false reopens a completed row. Keep the existing record ID
+   and link. If the new items on that PR are all approvals or LGTM, do not
+   update or reopen the row; record them as `fyi`. Mail, Slack mention, and
+   Confluence items whose title is already in the list are skipped.
 
 On a dry run, read the list and compare titles but do not call
 `slack_add_list_record` or `slack_update_list_record`; report the titles that
@@ -320,9 +336,7 @@ was not updated and quote the error.
 ## 10. Record the analysis
 
 Skip this step on a dry run. After the Slack List updates succeed, record
-every mail message, GitHub item, and Slack, Jira, and Confluence mention
-from `analyze` with the
-time it was analyzed, in one call:
+every item from `analyze` with the time it was analyzed, in one call:
 
 ```bash
 python3 <skill-dir>/scripts/triage_state.py record <<'JSON'
@@ -334,6 +348,7 @@ python3 <skill-dir>/scripts/triage_state.py record <<'JSON'
   {"id": "gh-review-comment:5043150182", "bucket": "action", "title": "Address PR comments on netSkope/dataplane#18445: ...", "record_id": "<record ID>"},
   {"id": "slack-mention:C0CR5GB31G8:1797986405.509349", "bucket": "action", "title": "Reply to Jean Cheng in #ngc-vpe-troubleshooting: ...", "record_id": "<record ID>"},
   {"id": "jira-comment:22467166", "bucket": "action", "title": "Reply on ENG-1521401: ... (from Jackie Cheng)", "record_id": "<record ID>"},
+  {"id": "jira-due:ENG-1532743:2027-01-06:medium", "bucket": "action", "title": "Complete ENG-1532743: ... (due 2027-01-06)", "record_id": "<record ID>"},
   {"id": "confluence-mention:8916174468", "bucket": "fyi"}
 ]}
 JSON
@@ -383,6 +398,7 @@ Slack List: <list Link>
 - [<priority>] **<title>** — reopened with new comment ([comment](<url>))
 - [<priority>] **<title>** — <sender>, <#channel or DM> ([slack](<permalink>))
 - [<priority>] **<title>** — <author>, <key or page title> ([jira](<url>) or [wiki](<url>))
+- [<priority>] **<title>** — <key>, due <due_date> ([jira](<url>))
 - **<title>** — already in list
 
 ## Waiting on others (N)
