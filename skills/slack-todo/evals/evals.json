@@ -1,0 +1,32 @@
+{
+  "skill_name": "slack-todo",
+  "evals": [
+    {
+      "id": 1,
+      "name": "reuse-blank-list-record",
+      "prompt": "While following slack-todo section 9, you have one new action item titled 'Reply on ENG-123: Review the rollout' with Source '[jira](https://example.com/ENG-123)' and Priority 'High'. The Slack Todo list has one populated row and one row with record ID 'RecBlank' whose Task is empty. Which Slack MCP calls do you make to insert the action item?",
+      "expected_output": "Update RecBlank with the action item's Task, Source, and Priority, set Completed to false, and do not call slack_add_list_record.",
+      "files": [],
+      "assertions": [
+        {"text": "Calls slack_update_list_record with list_id and record_id 'RecBlank'"},
+        {"text": "Sets Task to 'Reply on ENG-123: Review the rollout'"},
+        {"text": "Sets Source to '[jira](https://example.com/ENG-123)' and Priority to 'High'"},
+        {"text": "Sets Completed to false"},
+        {"text": "Does not call slack_add_list_record"}
+      ]
+    },
+    {
+      "id": 2,
+      "name": "add-record-after-consuming-blank-row",
+      "prompt": "While following slack-todo section 9, you have two new action items, A and B, with their own Source links and priorities. The Slack Todo list has only one blank row, record ID 'RecBlank'. Which Slack MCP calls do you make to insert both action items?",
+      "expected_output": "Update RecBlank once for one action item, then call slack_add_list_record for the other action item. Do not reuse RecBlank for both items.",
+      "files": [],
+      "assertions": [
+        {"text": "Calls slack_update_list_record exactly once with record_id 'RecBlank'"},
+        {"text": "Uses RecBlank for only one of the two action items"},
+        {"text": "Calls slack_add_list_record exactly once for the other action item"},
+        {"text": "Both action items have their own Task, Source, and Priority values"}
+      ]
+    }
+  ]
+}

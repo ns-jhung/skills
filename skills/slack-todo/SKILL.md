@@ -1,6 +1,6 @@
 ---
 name: slack-todo
-version: 1.5.0
+version: 1.5.1
 description: Triage Gmail Inbox mail (minus the External label), GitHub PRs (review requests outside the infrastructure repo, new comments on the user's open PRs), Slack, Jira, and Confluence mentions of the user, and assigned Jira tickets due in the next 7 days, then add the items needing the user's action to the Slack List "Slack Todo". Reruns skip analyzed items. DMs a summary when records are added. Supports a dry run. Clears completed records and lists what remains after each run or on request. Use when the user asks to organize or triage their inbox, find mail, PRs, Slack, Jira, or wiki mentions that need a reply, find their Jira tickets due this week, sync action items to Slack, archive done items, or see what is left on the todo list, e.g. "check my email", "triage my inbox", "check my PRs", "what am I tagged in on Slack or Jira", "which of my Jira tickets are due soon", "add action items to my Slack todo list", "clear completed todos", "show my Slack todo list".
 disable-model-invocation: false
 ---
@@ -279,8 +279,8 @@ Link the due item's `url` or the newest action mention's `url`.
 
 Use the Slack MCP tools; no Slack token is needed.
 
-1. Read the list with `slack_read_list` and `list_title` `Slack Todo`.
-   If it returns `list_not_found`, create it:
+1. Read the list with `slack_read_list` and `list_title` `Slack Todo`, following
+   `cursor` until `next_cursor` is empty. If it returns `list_not_found`, create it:
 
    ```text
    slack_create_list(name="Slack Todo", description="Todo list triaged from Gmail and GitHub", columns=[{"name": "Task", "type": "text"}, {"name": "Source", "type": "text"}, {"name": "Priority", "type": "select", "options": {"choices": [{"value": "High", "label": "High", "color": "red"}, {"value": "Medium", "label": "Medium", "color": "yellow"}, {"value": "Low", "label": "Low", "color": "gray"}]}}], todo_mode=true)
@@ -294,7 +294,20 @@ Use the Slack MCP tools; no Slack token is needed.
    whether or not the row is completed. For Jira items, also match the complete
    `<key>` token in the `Task` column. Treat the row as the same ticket when its
    title differs. Do not match a substring, so `ENG-1` does not match `ENG-10`.
-3. For each action item whose title is not in the list, add one record:
+3. For each action item whose title is not in the list, reuse a row with an
+   empty `Task` before adding a record. Use each blank row only once in the
+   run. Update it:
+
+   ```text
+   slack_update_list_record(list_id="<list ID>", record_id="<blank record ID>", updated_columns={
+     "Task": "<title>",
+     "Source": "[mail](https://mail.google.com/mail/u/0/#inbox/<Thread ID>)",
+     "Priority": "<High|Medium|Low>",
+     "Completed": false
+   })
+   ```
+
+   When no blank row remains, add one record:
 
    ```text
    slack_add_list_record(list_id="<list ID>", columns={
@@ -307,8 +320,8 @@ Use the Slack MCP tools; no Slack token is needed.
    For GitHub items, put the link in the same `Source` column:
    `[PR](<PR url>)` for a review request, `[comment](<comment url>)` for a PR
    comment. For a Slack mention, use `[slack](<Permalink>)`; for Jira,
-   `[jira](<url>)`; for Confluence, `[wiki](<url>)`. Keep the returned record
-   ID and link for each title.
+   `[jira](<url>)`; for Confluence, `[wiki](<url>)`. Keep the record ID and
+   link for each title, whether the row was reused or added.
 4. For a GitHub PR or Jira ticket with an existing row and new action-worthy
    comments, mentions, or due items in `analyze`, update the row instead of
    adding another one:
@@ -341,7 +354,7 @@ every item from `analyze` with the time it was analyzed, in one call:
 ```bash
 python3 <skill-dir>/scripts/triage_state.py record <<'JSON'
 {"messages": [
-  {"id": "<messageId>", "bucket": "action", "title": "Approve PR #1234 (from Alex)", "record_id": "<record ID from slack_add_list_record>"},
+  {"id": "<messageId>", "bucket": "action", "title": "Approve PR #1234 (from Alex)", "record_id": "<record ID from the new or reused list row>"},
   {"id": "<messageId>", "bucket": "waiting"},
   {"id": "<messageId>", "bucket": "fyi"},
   {"id": "gh-review-request:netSkope/prism#15536", "bucket": "action", "title": "Review ...", "record_id": "<record ID>"},
@@ -439,8 +452,8 @@ it. On a dry run, skip step 3 and report the completed records as
 1. Read the list with `slack_read_list` and `list_title` `Slack Todo`, following
    `cursor` until `next_cursor` is empty. If it returns `list_not_found`, say
    there is nothing to clear or list and stop.
-2. Ignore every row with an empty `Task`, completed or not. It is a blank left
-   by an earlier clear. Split the other records in two. A record is completed
+2. Ignore every row with an empty `Task`, completed or not. Split the other
+   records in two. A record is completed
    when its `Completed` column is `1` (checked). Every other record is
    remaining.
 3. For each completed record, clear every column in one call:
